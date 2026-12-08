@@ -12,7 +12,8 @@
  *   github.com/owner/repo/issues/N, github.com/owner/repo/pull/N
  *   owner/repo#N
  *   repo#N
- *   repo issue|issues|pr|pull|pull request #N   (the `#` is optional)
+ *   [owner/]repo['s|:] issue|issues|pr|pull|pull request #N   (the `#` is optional; `PR#N` too)
+ *   issue|pr|pull request #N in|on|of [owner/]repo
  * A word that is not plausibly a repo name ("the issue 3", "fix issue 3",
  * "Section#3") is skipped. A false reference still costs one indexed slug
  * read and finds nothing, since only `gh/` pages can match.
@@ -32,7 +33,9 @@ const NAME = '[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?';
 const GITHUB_URL = new RegExp(`github\\.com/(${NAME})/(${NAME})/(?:issues|pull)/(\\d{1,7})\\b`, 'gi');
 const OWNER_REPO_HASH = new RegExp(`(?<![\\w./-])(${NAME})/(${NAME})#(\\d{1,7})\\b`, 'gi');
 const REPO_HASH = new RegExp(`(?<![\\w./#-])(${NAME})#(\\d{1,7})\\b`, 'gi');
-const REPO_KIND_NUMBER = new RegExp(`(?<![\\w./-])(${NAME})\\s+(?:issues?|prs?|pull(?:\\s+request)?)\\s+#?(\\d{1,7})\\b`, 'gi');
+const KIND = '(?:issues?|prs?|pull(?:\\s+request)?)';
+const REPO_KIND_NUMBER = new RegExp(`(?<![\\w./-])(?:(${NAME})/)?(${NAME})(?:['\u2019]s|:)?\\s+${KIND}(?:\\s*#|\\s+)(\\d{1,7})\\b`, 'gi');
+const KIND_NUMBER_IN_REPO = new RegExp(`(?<![\\w./-])${KIND}(?:\\s*#|\\s+)(\\d{1,7})\\s+(?:in|on|of)\\s+(?:the\\s+)?(?:(${NAME})/)?(${NAME})(?![\\w/-])`, 'gi');
 
 /** Words that precede "issue N" in prose and are never the repo meant. */
 const NOT_A_REPO = new Set([
@@ -41,6 +44,7 @@ const NOT_A_REPO = new Set([
   'open', 'closed', 'new', 'old', 'first', 'last', 'next', 'github', 'see', 'per', 're',
   'fix', 'fixes', 'fixed', 'close', 'closes', 'resolve', 'resolves', 'resolved', 'ref', 'refs', 'mention', 'mentions',
   'file', 'filed', 'raise', 'raised', 'report', 'reported', 'track', 'tracking', 'comment', 'reply', 'is', 'was',
+  'issue', 'issues', 'pr', 'prs', 'pull', 'request',
   'section', 'step', 'page', 'chapter', 'part', 'line', 'item', 'task', 'ticket', 'bug', 'question', 'note', 'row',
 ]);
 
@@ -69,7 +73,10 @@ export function parseGithubReferences(query: string): GithubReference[] {
     add(m.index!, m.index! + m[0].length, { repo: m[1].toLowerCase(), number: Number(m[2]) });
   }
   for (const m of query.matchAll(REPO_KIND_NUMBER)) {
-    add(m.index!, m.index! + m[0].length, { repo: m[1].toLowerCase(), number: Number(m[2]) });
+    add(m.index!, m.index! + m[0].length, { ...(m[1] ? { owner: m[1].toLowerCase() } : {}), repo: m[2].toLowerCase(), number: Number(m[3]) });
+  }
+  for (const m of query.matchAll(KIND_NUMBER_IN_REPO)) {
+    add(m.index!, m.index! + m[0].length, { ...(m[2] ? { owner: m[2].toLowerCase() } : {}), repo: m[3].toLowerCase(), number: Number(m[1]) });
   }
   const out: GithubReference[] = [];
   const seen = new Set<string>();

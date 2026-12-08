@@ -14,6 +14,7 @@ import { structuralExactLookup } from '../../src/core/search/exact-lookup.ts';
 import { parseGithubReferences } from '../../src/core/search/github-reference.ts';
 import { _resetSupersedeProbeForTests } from '../../src/core/search/hybrid.ts';
 import { gradePreRerank, gradeRetrievalConfidence } from '../../src/core/search/crag.ts';
+import { isAnswerIdentity, isProtectedResult } from '../../src/core/ai/decide/protection.ts';
 import type { SearchResult } from '../../src/core/types.ts';
 
 let engine: PGLiteEngine;
@@ -49,12 +50,26 @@ describe('parseGithubReferences', () => {
     expect(parseGithubReferences('ops issue #5 and widget-repo#6')).toEqual([{ repo: 'ops', number: 5 }, { repo: 'widget-repo', number: 6 }]);
   });
 
+  test('reads the reversed, owner-qualified, possessive and PR#N forms', () => {
+    const widget = [{ repo: 'widget-repo', number: 42 }];
+    const owned = [{ owner: 'acme-example', repo: 'widget-repo', number: 42 }];
+    expect(parseGithubReferences('what happened on issue #42 in widget-repo')).toEqual(widget);
+    expect(parseGithubReferences('pull request #42 of the widget-repo.')).toEqual(widget);
+    expect(parseGithubReferences('Issue #42 on acme-example/widget-repo')).toEqual(owned);
+    expect(parseGithubReferences('acme-example/widget-repo issue #42')).toEqual(owned);
+    expect(parseGithubReferences("widget-repo's issue #42")).toEqual(widget);
+    expect(parseGithubReferences('widget-repo\u2019s issue #42')).toEqual(widget);
+    expect(parseGithubReferences('widget-repo: issue 42')).toEqual(widget);
+    expect(parseGithubReferences('widget-repo PR#42')).toEqual(widget);
+    expect(parseGithubReferences('widget-repo issue#42')).toEqual(widget);
+  });
+
   test('prose without a repo-and-number reference yields nothing', () => {
     expect(parseGithubReferences('what were the three big objections raised in the partner meeting last week')).toEqual([]);
     expect(parseGithubReferences('item #5 on the list')).toEqual([]);
     expect(parseGithubReferences('the issue is that 42 people came')).toEqual([]);
     expect(parseGithubReferences('call 801-555-0100 about issue 3')).toEqual([]);
-    expect(parseGithubReferences('fix issue 3 in the login flow')).toEqual([]);
+    expect(parseGithubReferences('fix issue 3 before the release')).toEqual([]);
     expect(parseGithubReferences('see Section#3 of the guide')).toEqual([]);
     // A sentence's period is never part of the repo name.
     expect(parseGithubReferences('Check the status. Issue 9 is open')).toEqual([]);
@@ -111,6 +126,17 @@ describe('structuralExactLookup GitHub reference probe', () => {
     expect(hits.map((h) => h.slug).sort()).toEqual(['gh/acme-example/ops/5', 'gh/acme-example/widget-repo/42']);
   });
 
+  test('archived sources, rederive-hidden rows and superseded pages never inject', async () => {
+    await engine.executeRaw(`INSERT INTO sources (id, name) VALUES ('old-b', 'old-b') ON CONFLICT (id) DO NOTHING`);
+    await issuePage('gh/acme-example/widget-repo/42', {}, 'old-b');
+    await engine.executeRaw(`UPDATE sources SET archived = true WHERE id = 'old-b'`);
+    expect(await structuralExactLookup(engine, LONG_QUESTION, {})).toEqual([]);
+    await issuePage('gh/acme-example/widget-repo/43');
+    await engine.putPage('notes/canon', { type: 'note', title: 'Canon', compiled_truth: 'current' });
+    await engine.addLink('notes/canon', 'gh/acme-example/widget-repo/43', '', 'supersedes', 'manual');
+    expect(await structuralExactLookup(engine, LONG_QUESTION.replace('#42', '#43'), { sourceId: 'default' })).toEqual([]);
+  });
+
   test('no synced page: no hit, and the long question stays a no-op', async () => {
     await engine.putPage('notes/widget-repo-42', { type: 'note', title: 'widget-repo issue 42 notes', compiled_truth: 'x' });
     expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default' })).toEqual([]);
@@ -150,5 +176,10 @@ describe('reference hits never grade a search strong', () => {
   test('post-rerank: a reference hit at rank 1 is not an exact_lookup grade', () => {
     expect(gradeRetrievalConfidence([ref]).reason).not.toBe('exact_lookup');
     expect(gradeRetrievalConfidence([{ ...ref, exact_lookup: 'slug' }]).reason).toBe('exact_lookup');
+  });
+  test('decide: a reference hit stays protected but is not answer identity', () => {
+    expect(isProtectedResult(ref)).toBe(true);
+    expect(isAnswerIdentity(ref)).toBe(false);
+    expect(isAnswerIdentity({ ...ref, exact_lookup: 'slug' })).toBe(true);
   });
 });

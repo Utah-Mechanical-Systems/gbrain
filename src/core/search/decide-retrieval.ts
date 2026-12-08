@@ -16,7 +16,7 @@ import { runDecide } from '../ai/decide/index.ts';
 import { demoteFlagged, injectionQuestion, reduceInjection } from '../ai/decide/injection.ts';
 import { intentRequest, reduceIntent, type IntentCallSite } from '../ai/decide/intent.ts';
 import { driftReason, type SlotPolicy } from '../ai/decide/policy.ts';
-import { isProtectedResult } from '../ai/decide/protection.ts';
+import { isAnswerIdentity, isProtectedResult } from '../ai/decide/protection.ts';
 import { writeReceipts } from '../ai/decide/receipts.ts';
 import { runShadow, sampled, stageDeadlineMs, type DecideQueryBudget } from '../ai/decide/runtime.ts';
 import { SLOT_SPECS } from '../ai/decide/slots.ts';
@@ -219,7 +219,7 @@ export function startQueryAnswerability(ctx: DecideSearchContext, query: string,
   }
   const signals = {
     complete: k === top.length,
-    identityHit: top.slice(0, k).some(isProtectedResult),
+    identityHit: top.slice(0, k).some(isAnswerIdentity),
     strongGrade: gradeRetrievalConfidence([...pool], { ignoreDecideEvidence: true }).level === 'strong',
   };
   const run = async (visible: boolean): Promise<void> => {

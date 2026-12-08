@@ -262,8 +262,10 @@ export async function structuralExactLookup(
   return hits.filter((h) => h.superseded !== true).slice(0, MAX_EXACT_LOOKUP_INJECT);
 }
 
-/** Candidate rows one GitHub reference reads (one owner, a few sources). */
+/** Hits one GitHub reference may inject (one owner, a few sources). */
 const MAX_REFERENCE_PAGES = 3;
+/** Rows the reference read takes; a full read may be cut short, so it is treated as ambiguous. */
+const REFERENCE_ROW_CAP = 8;
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -291,8 +293,9 @@ async function probeGithubReference(
       `SELECT p.slug, p.source_id FROM pages p JOIN sources s ON s.id = p.source_id
         WHERE p.slug ${ref.owner !== undefined ? '=' : 'LIKE'} $1 AND p.deleted_at IS NULL AND NOT s.archived
           AND ${rederiveHiddenSql('pages', 'p')} ${scope}
-        ORDER BY p.slug, p.source_id LIMIT ${MAX_REFERENCE_PAGES + 1}`,
+        ORDER BY p.slug, p.source_id LIMIT ${REFERENCE_ROW_CAP}`,
       params);
+    if (rows.length >= REFERENCE_ROW_CAP) return;
     // LIKE's % also spans slashes: keep exactly gh/<one segment>/<repo>/<n>.
     const exact = new RegExp(`^gh/[^/]+/${escapeRegex(ref.repo)}/${ref.number}$`);
     const hits: SearchResult[] = [];

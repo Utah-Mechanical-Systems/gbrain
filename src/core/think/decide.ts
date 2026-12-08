@@ -25,7 +25,7 @@ import { pickDecideConfig, readDecideConfig, type DecideConfig } from '../ai/dec
 import { hasTypesafeKey, runDecide } from '../ai/decide/index.ts';
 import { packShape } from '../ai/decide/pack.ts';
 import { driftReason, resolveSlotPolicy, type SlotPolicy } from '../ai/decide/policy.ts';
-import { isProtectedResult } from '../ai/decide/protection.ts';
+import { isAnswerIdentity, isProtectedResult } from '../ai/decide/protection.ts';
 import { writeReceipts } from '../ai/decide/receipts.ts';
 import { createQueryBudget, runShadow, sampled, stageDeadlineMs, type DecideQueryBudget } from '../ai/decide/runtime.ts';
 import { intentRequest } from '../ai/decide/intent.ts';
@@ -113,7 +113,7 @@ function answerability(ctx: Ctx, policy: SlotPolicy): ThinkDecide['answerability
     }
     const signals = {
       complete: k === evidence.length && sendable.length === takes.length && !trajectory,
-      identityHit: pages.some(isProtectedResult),
+      identityHit: pages.some(isAnswerIdentity),
       strongGrade: gradeRetrievalConfidence([...pages], { ignoreDecideEvidence: true }).level === 'strong',
     };
     const run = async (): Promise<ThinkAbstention | null> => {
