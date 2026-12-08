@@ -1,0 +1,10 @@
+rules:
+  - id: ums-bare-gh-write
+    message: >-
+      A GitHub write through bare `gh`. House rule: every GitHub write goes through gh_app.py
+      (python3 /ums/repos/ops/scripts/gh_app.py <gh args>), which signs as the UMS AI app and holds the merge gates.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include: ["*.sh", "*.bash", "*.ps1", "*.psm1", "*.cmd", "*.bat", "Containerfile*", "Dockerfile*", "/.github/workflows/*.yml", "/.github/workflows/*.yaml"]
+    pattern-regex: '(?m)^(?![ \t]*(#|//|rem\b|::))(?:(?:[^\"\n]|\"[^\"\n]*\")*?(?:^|[;&|({]|\b(?:then|do|else|exec|command|time|sudo|RUN|run:)\s|!\s)|[^\n]*?\$\()[ \t]*(?:&[ \t]*)?gh(?:\.exe)?(?:[ \t]+(?:-R|--repo)(?:[ \t]+|=)\S+)?[ \t]+(?:pr(?:[ \t]+(?:-R|--repo)(?:[ \t]+|=)\S+)?[ \t]+(?:merge|create|comment|edit|close|reopen|review|ready)|issue(?:[ \t]+(?:-R|--repo)(?:[ \t]+|=)\S+)?[ \t]+(?:create|comment|edit|close|reopen|delete|transfer)|release(?:[ \t]+(?:-R|--repo)(?:[ \t]+|=)\S+)?[ \t]+(?:create|delete|edit|upload)|repo(?:[ \t]+(?:-R|--repo)(?:[ \t]+|=)\S+)?[ \t]+(?:create|delete|edit|rename|archive)|label(?:[ \t]+(?:-R|--repo)(?:[ \t]+|=)\S+)?[ \t]+(?:create|delete|edit)|api\b[^\n;&|]*?[ \t](?:-X[ \t]*|--method(?:[ \t]+|=))[\"'']?(?i:post|put|patch|delete))\b'

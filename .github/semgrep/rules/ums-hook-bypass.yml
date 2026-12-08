@@ -1,0 +1,10 @@
+rules:
+  - id: ums-hook-bypass
+    message: >-
+      A git command that skips the repo's hooks (--no-verify or core.hooksPath). The hooks guard main, secrets and the
+      side lock; a script must never step around them.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include: ["*.sh", "*.bash", "*.ps1", "*.psm1", "*.cmd", "*.bat", "Containerfile*", "Dockerfile*", "/.github/workflows/*.yml", "/.github/workflows/*.yaml"]
+    pattern-regex: '(?m)^(?![ \t]*(#|//|rem\b|::))(?:(?:[^\"\n]|\"[^\"\n]*\")*?(?:^|[;&|({]|\b(?:then|do|else|exec|command|time|sudo|RUN|run:)\s|!\s)|[^\n]*?\$\()[ \t]*(?:&[ \t]*)?git(?:\.exe)?[ \t]+(?:(?:-[cC][ \t]+(?:\"[^\"]*\"|''[^'']*''|\S+)|--(?:git-dir|work-tree|namespace|exec-path|config-env)[ \t]+(?:\"[^\"]*\"|''[^'']*''|\S+)|--[\w-]+(?:=(?:\"[^\"]*\"|''[^'']*''|\S+))?|-[pP])[ \t]+)*(?:[^\n;&|]*?(?:--no-verify\b|core\.hooksPath(?:=|[ \t]+\S))|commit\b[^\n;&|]*?[ \t]-[a-zA-Z]*n[a-zA-Z]*(?=[ \t;&|)]|$))'

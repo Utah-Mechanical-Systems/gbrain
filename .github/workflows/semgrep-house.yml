@@ -1,0 +1,51 @@
+name: Semgrep (house rules)
+
+# UMS house rules (HQ lane 4, projects#323; Hunter, 8 DEC 2026: "A"): the rules are ops' semgrep/rules, copied to
+# .github/semgrep with the pinned Semgrep of ops and the box image; .github/semgrep/SOURCE names the ops commit, and ops
+# checks every week that this copy still matches. Change the rules in ops, never here.
+# Only a hit the pull request adds fails the check (a fork: upstream's own lines stay as they are, so a `nosemgrep` line never conflicts with an upstream merge); scanned against the base branch as it is now (the first parent of GitHub's merge commit).
+# No login, no registry rules, metrics off; runs only on private repos.
+# SECURITY: never add secrets, app credentials or write permissions here.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semgrep-house-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    name: Semgrep (house rules)
+    if: github.event.repository.private
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SEMGREP_SEND_METRICS: "off"
+      SEMGREP_ENABLE_VERSION_CHECK: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.9.28"
+          enable-cache: false
+      - name: Install Semgrep (pinned, hash-checked, as in ops and the box image)
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv -q --python 3.11 "$RUNNER_TEMP/semgrep"
+          uv pip install -q --python "$RUNNER_TEMP/semgrep/bin/python" --require-hashes --no-deps -r .github/semgrep/requirements.txt
+          echo "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
+      - name: Rule tests
+        shell: bash
+        run: semgrep --test --metrics=off .github/semgrep/rules
+      - name: Scan (a hit fails the check)
+        shell: bash
+        run: semgrep scan --metrics=off --error --config .github/semgrep/rules --exclude .github/semgrep --baseline-commit "$(git rev-parse HEAD^1)" .

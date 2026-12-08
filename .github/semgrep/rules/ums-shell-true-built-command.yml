@@ -1,0 +1,37 @@
+rules:
+  - id: ums-shell-true-built-command
+    message: >-
+      A shell command built from values (f-string, format, + or %) and run through a shell (shell=True, os.system,
+      os.popen). A value with a space, quote or ; runs as shell code. Pass a list of arguments without a shell (a list with
+      shell=True still goes through cmd.exe on Windows), or shlex.quote every value.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$F($CMD, ..., shell=True, ...)
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD, ...)
+      - pattern-either:
+          - pattern-inside: subprocess.$F([...], ..., shell=True, ...)  # a list through a shell: Windows joins it for cmd.exe
+          - pattern-inside: subprocess.$F(f"...", ...)
+          - pattern-inside: subprocess.$F($S.format(...), ...)
+          - pattern-inside: subprocess.$F($A + $B, ...)
+          - pattern-inside: subprocess.$F($S % $X, ...)
+          - pattern-inside: os.$F(f"...", ...)
+          - pattern-inside: os.$F($S.format(...), ...)
+          - pattern-inside: os.$F($A + $B, ...)
+          - pattern-inside: os.$F($S % $X, ...)
+          - pattern-inside: |
+              $CMD = f"..."
+              ...
+          - pattern-inside: |
+              $CMD = $S.format(...)
+              ...
+          - pattern-inside: |
+              $CMD = $A + $B
+              ...
+          - pattern-inside: |
+              $CMD = $S % $X
+              ...
+      - pattern-not: subprocess.$F("..." + "...", ...)
+      - pattern-not: os.$F("..." + "...", ...)

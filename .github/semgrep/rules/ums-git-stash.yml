@@ -1,0 +1,10 @@
+rules:
+  - id: ums-git-stash
+    message: >-
+      `git stash` in a script. House rule: never stash; every worktree of a repo shares one stash list, so one job's stash
+      can be popped by another. Commit to a branch or copy the files instead.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include: ["*.sh", "*.bash", "*.ps1", "*.psm1", "*.cmd", "*.bat", "Containerfile*", "Dockerfile*", "/.github/workflows/*.yml", "/.github/workflows/*.yaml"]
+    pattern-regex: '(?m)^(?![ \t]*(#|//|rem\b|::))(?:(?:[^\"\n]|\"[^\"\n]*\")*?(?:^|[;&|({]|\b(?:then|do|else|exec|command|time|sudo|RUN|run:)\s|!\s)|[^\n]*?\$\()[ \t]*(?:&[ \t]*)?git(?:\.exe)?[ \t]+(?:(?:-[cC][ \t]+(?:\"[^\"]*\"|''[^'']*''|\S+)|--(?:git-dir|work-tree|namespace|exec-path|config-env)[ \t]+(?:\"[^\"]*\"|''[^'']*''|\S+)|--[\w-]+(?:=(?:\"[^\"]*\"|''[^'']*''|\S+))?|-[pP])[ \t]+)*stash\b(?![ \t]+(?:list|show)\b)'

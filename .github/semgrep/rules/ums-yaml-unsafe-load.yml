@@ -1,0 +1,26 @@
+rules:
+  - id: ums-yaml-unsafe-load
+    message: >-
+      yaml.load with no loader or an unsafe one (Loader, UnsafeLoader, FullLoader, or their C versions) can build Python objects from the
+      file. Use yaml.safe_load. A loader picked some other way (a SafeLoader subclass, getattr(..., "CSafeLoader")) is
+      left alone; so is ruamel's YAML().load, which is safe.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern-not-inside: |
+          yaml = YAML(...)
+          ...
+      - pattern-either:
+          - pattern: yaml.load($X)
+          - pattern: yaml.load_all($X)
+          - pattern: yaml.unsafe_load(...)
+          - pattern: yaml.unsafe_load_all(...)
+          - patterns:
+              - pattern-either:
+                  - pattern: yaml.load($X, Loader=$L)
+                  - pattern: yaml.load($X, $L)
+                  - pattern: yaml.load_all($X, Loader=$L)
+                  - pattern: yaml.load_all($X, $L)
+              - metavariable-regex:
+                  metavariable: $L
+                  regex: '^(yaml\.)?C?(Unsafe|Full)?Loader$'

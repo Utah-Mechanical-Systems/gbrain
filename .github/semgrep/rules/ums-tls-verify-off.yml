@@ -1,0 +1,13 @@
+rules:
+  - id: ums-tls-verify-off
+    message: >-
+      TLS checking switched off (verify=False, an unverified SSL context, or CERT_NONE). Anyone on the network path could
+      read or change this call, tokens included. Fix the certificate or pass its CA file instead.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: $F(..., verify=False, ...)
+      - pattern: $S.verify = False
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $C.verify_mode = ssl.CERT_NONE
+      - pattern: $F(..., cert_reqs=ssl.CERT_NONE, ...)

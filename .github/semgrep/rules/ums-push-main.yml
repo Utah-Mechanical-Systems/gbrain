@@ -1,0 +1,10 @@
+rules:
+  - id: ums-push-main
+    message: >-
+      A script pushes straight to main or master. House rule: never commit or push to main; push a branch and open a PR.
+      The one known exception (the ums-trello-sync mirror job) carries a nosemgrep line naming it.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include: ["*.sh", "*.bash", "*.ps1", "*.psm1", "*.cmd", "*.bat", "Containerfile*", "Dockerfile*", "/.github/workflows/*.yml", "/.github/workflows/*.yaml"]
+    pattern-regex: '(?m)^(?![ \t]*(#|//|rem\b|::))(?:(?:[^\"\n]|\"[^\"\n]*\")*?(?:^|[;&|({]|\b(?:then|do|else|exec|command|time|sudo|RUN|run:)\s|!\s)|[^\n]*?\$\()[ \t]*(?:&[ \t]*)?git(?:\.exe)?[ \t]+(?:(?:-[cC][ \t]+(?:\"[^\"]*\"|''[^'']*''|\S+)|--(?:git-dir|work-tree|namespace|exec-path|config-env)[ \t]+(?:\"[^\"]*\"|''[^'']*''|\S+)|--[\w-]+(?:=(?:\"[^\"]*\"|''[^'']*''|\S+))?|-[pP])[ \t]+)*push\b[^\n;&|]*?[ \t:''\"]\+?(?:HEAD:)?(?:refs/heads/)?(?:main|master)[''\"]?(?=[ \t;&|)]|$)'

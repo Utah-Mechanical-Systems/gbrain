@@ -1,0 +1,95 @@
+rules:
+  # JavaScript and TypeScript versions of the git and gh house rules: an argument list (execFile("git", [...]),
+  # spawn, Bun.spawn(["git", ...])) or a helper named like git/gh (git, runGit, gitExec, gh) given the subcommand.
+  # Tests are left out.
+  - id: ums-js-git-stash
+    message: >-
+      `git stash` from JS/TS. House rule: never stash; every worktree of a repo shares one stash list, so one job's
+      stash can be popped by another. Commit to a branch or copy the files instead.
+    severity: ERROR
+    languages: [js, ts]
+    paths: &notests
+      exclude: ["test/", "tests/", "__tests__/", "*.test.*", "*.spec.*", "e2e/"]
+    patterns:
+      - pattern-either:
+        - pattern: '["git", ..., "stash", ...]'
+        - pattern: '$F("git", ["stash", ...], ...)'
+        - patterns:
+            - pattern-either:
+                - pattern: '$FN(..., ["stash", ...], ...)'
+                - pattern: '$FN(..., "stash", ...)'
+            - metavariable-regex: &githelper
+                metavariable: $FN
+                regex: '^(?:.*\.)?(?:git|_+git|\w*_git|[a-z]\w*Git)(?:[A-Z_]\w*)?$'
+      - pattern-not: '["git", ..., "stash", "=~/^(list|show)$/", ...]'
+      - pattern-not: '$FN(..., ["stash", "=~/^(list|show)$/", ...], ...)'
+      - pattern-not: '$FN(..., "stash", "=~/^(list|show)$/", ...)'
+  - id: ums-js-push-main
+    message: >-
+      JS/TS pushes straight to main or master. House rule: never commit or push to main; push a branch and open a PR.
+    severity: ERROR
+    languages: [js, ts]
+    paths: *notests
+    pattern-either:
+      - pattern: '["git", ..., "push", ..., "=~/^\+?(HEAD:)?(refs\/heads\/)?(main|master)$/", ...]'
+      - pattern: '$F("git", ["push", ..., "=~/^\+?(HEAD:)?(refs\/heads\/)?(main|master)$/", ...], ...)'
+      - patterns:
+          - pattern: '$FN(..., ["push", ..., "=~/^\+?(HEAD:)?(refs\/heads\/)?(main|master)$/", ...], ...)'
+          - metavariable-regex: *githelper
+  - id: ums-js-hook-bypass
+    message: >-
+      A git command from JS/TS that skips the repo's hooks (--no-verify or core.hooksPath). The hooks guard main,
+      secrets and the side lock; a script must never step around them.
+    severity: ERROR
+    languages: [js, ts]
+    paths: *notests
+    pattern-either:
+      - pattern: '["git", ..., "--no-verify", ...]'
+      - pattern: '["git", ..., "=~/^core\.hooksPath=/", ...]'
+      - pattern: '$F("git", [..., "--no-verify", ...], ...)'
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '$F("git", ...)'
+              - patterns:
+                  - pattern-inside: '$FN(...)'
+                  - metavariable-regex:
+                      metavariable: $FN
+                      regex: '^(?:.*\.)?(?:git|_+git|\w*_git|[a-z]\w*Git)(?:[A-Z_]\w*)?$'
+          - pattern-either:
+              - pattern: '"--no-verify"'
+              - pattern: '"=~/^core\.hooksPath=/"'
+      - patterns:
+          - pattern-either:
+              - pattern: '$FN(..., [..., "--no-verify", ...], ...)'
+              - pattern: '$FN(..., [..., "=~/^core\.hooksPath=/", ...], ...)'
+          - metavariable-regex: *githelper
+  - id: ums-js-bare-gh-write
+    message: >-
+      A GitHub write through bare `gh` from JS/TS. House rule: every GitHub write goes through gh_app.py, which signs as
+      the UMS AI app and holds the merge gates.
+    severity: ERROR
+    languages: [js, ts]
+    paths: *notests
+    pattern-either:
+      - pattern: '["gh", "=~/^(pr|issue|release|repo|label)$/", "=~/^(merge|create|comment|edit|close|reopen|review|ready|delete|transfer|upload|rename|archive)$/", ...]'
+      - patterns:
+          - pattern-either:
+                - pattern: '["gh", "api", ..., "=~/^(-X|--method)$/", $M, ...]'
+                - pattern: '["gh", "=~/^(-R|--repo)$/", $R, "api", ..., "=~/^(-X|--method)$/", $M, ...]'
+                - pattern: '$F("gh", ["api", ..., "=~/^(-X|--method)$/", $M, ...], ...)'
+          - metavariable-regex:
+              metavariable: $M
+              regex: '^(?![\"'']?(?i:get|head)[\"'']?$)'
+      - pattern: '$F("gh", ["=~/^(pr|issue|release|repo|label)$/", "=~/^(merge|create|comment|edit|close|reopen|review|ready|delete|transfer|upload|rename|archive)$/", ...], ...)'
+      - pattern: '$F("gh", ["api", ..., "=~/^(-X|--method)$/", "=~/^(?i:POST|PUT|PATCH|DELETE)$/", ...], ...)'
+      - pattern: '$F("gh", ["=~/^(-R|--repo)$/", $R, "api", ..., "=~/^(-X|--method)$/", "=~/^(?i:POST|PUT|PATCH|DELETE)$/", ...], ...)'
+      - pattern: '$F("gh", ["api", ..., "=~/^(--method=|-X)(?i:POST|PUT|PATCH|DELETE)$/", ...], ...)'
+      - patterns:
+          - pattern-either:
+              - pattern: '$FN(..., ["=~/^(pr|issue|release|repo|label)$/", "=~/^(merge|create|comment|edit|close|reopen|review|ready|delete|transfer|upload|rename|archive)$/", ...], ...)'
+              - pattern: '$FN(..., "=~/^(pr|issue|release|repo|label)$/", "=~/^(merge|create|comment|edit|close|reopen|review|ready|delete|transfer|upload|rename|archive)$/", ...)'
+              - pattern: '$FN(..., ["api", ..., "=~/^(-X|--method)$/", "=~/^(?i:POST|PUT|PATCH|DELETE)$/", ...], ...)'
+              - pattern: '$FN(..., ["api", ..., "=~/^(--method=|-X)(?i:POST|PUT|PATCH|DELETE)$/", ...], ...)'
+          - metavariable-regex:
+              metavariable: $FN
+              regex: '^(?:.*\.)?(?!(?i:\w*gh_?app))(?:gh|_+gh|\w*_gh|[a-z]\w*Gh)(?:[A-Z_]\w*)?$'
