@@ -175,9 +175,9 @@ export function gradeRetrievalConfidence(
 ): ConfidenceGrade {
   if (results.length === 0) return { level: 'weak', reason: 'zero_results' };
   // A GitHub reference hit names the page a question is about, not proof the answer is on it, so it never
-  // grades strong by itself. One injected from outside the pool (no rerank score, no evidence) is skipped and
-  // the next row graded; one promoted from the pool is graded on its own organic signals, label removed.
-  const graded = results.findIndex((r) => r.exact_lookup !== 'reference' || typeof r.rerank_score === 'number' || r.evidence !== undefined);
+  // grades strong by itself. One inserted from outside the pool is skipped and the next row graded; one promoted
+  // from the pool is graded on its own organic signals (rerank score, evidence), label removed.
+  const graded = results.findIndex((r) => r.exact_lookup_inserted !== true);
   if (graded > 0) return gradeRetrievalConfidence(results.slice(graded), opts);
   const top = results[0].exact_lookup === 'reference' ? { ...results[0], exact_lookup: undefined } : results[0];
   const floor = typeof opts.minTopScore === 'number' ? opts.minTopScore : DEFAULT_CRAG_MIN_TOP;

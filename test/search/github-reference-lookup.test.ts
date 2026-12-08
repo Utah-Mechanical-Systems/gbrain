@@ -12,7 +12,9 @@ import { PGLiteEngine } from '../../src/core/pglite-engine.ts';
 import { resetPgliteState } from '../helpers/reset-pglite.ts';
 import { applyExactLookupHits, structuralExactLookup } from '../../src/core/search/exact-lookup.ts';
 import { parseGithubReferences } from '../../src/core/search/github-reference.ts';
-import { _resetSupersedeProbeForTests } from '../../src/core/search/hybrid.ts';
+import { _resetSupersedeProbeForTests, hybridSearch } from '../../src/core/search/hybrid.ts';
+import { stampEvidence } from '../../src/core/search/evidence.ts';
+import { importFromContent } from '../../src/core/import-file.ts';
 import { gradePreRerank, gradeRetrievalConfidence } from '../../src/core/search/crag.ts';
 import { isAnswerIdentity, isProtectedResult } from '../../src/core/ai/decide/protection.ts';
 import type { SearchResult } from '../../src/core/types.ts';
@@ -180,10 +182,12 @@ describe('reference hits never grade a search strong', () => {
   test('post-rerank: an injected reference hit is skipped and the next row is graded', () => {
     const strong = { ...ref, slug: 'notes/other', page_id: 8, exact_lookup: undefined, rerank_score: 0.97 } as unknown as SearchResult;
     const weak = { ...strong, rerank_score: 0.01 } as unknown as SearchResult;
-    expect(gradeRetrievalConfidence([ref, strong])).toEqual(gradeRetrievalConfidence([strong]));
-    expect(gradeRetrievalConfidence([ref, strong]).level).toBe('strong');
-    expect(gradeRetrievalConfidence([ref, weak]).level).toBe('weak');
-    expect(gradeRetrievalConfidence([ref]).level).toBe('weak');
+    const inserted = applyExactLookupHits([{ ...strong }], [ref]);
+    expect(inserted[0].exact_lookup_inserted).toBe(true);
+    expect(gradeRetrievalConfidence(inserted)).toEqual(gradeRetrievalConfidence([strong]));
+    expect(gradeRetrievalConfidence(inserted).level).toBe('strong');
+    expect(gradeRetrievalConfidence(applyExactLookupHits([{ ...weak }], [ref])).level).toBe('weak');
+    expect(gradeRetrievalConfidence(applyExactLookupHits([], [ref])).level).toBe('weak');
   });
   test('post-rerank: a reference hit promoted from the reranked pool is graded on its own rerank score', () => {
     const organicTop = { ...ref, exact_lookup: undefined, rerank_score: 0.97 } as unknown as SearchResult;
@@ -191,14 +195,44 @@ describe('reference hits never grade a search strong', () => {
     const [promoted] = applyExactLookupHits([{ ...organicTop }, low], [ref]);
     expect(promoted.exact_lookup).toBe('reference');
     expect(promoted.rerank_score).toBe(0.97);
+    expect(promoted.exact_lookup_inserted).toBeUndefined();
     expect(gradeRetrievalConfidence([promoted, low])).toEqual(gradeRetrievalConfidence([organicTop, low]));
     expect(gradeRetrievalConfidence([promoted, low]).level).toBe('strong');
     expect(gradeRetrievalConfidence([promoted]).level).toBe('strong');
     expect(gradeRetrievalConfidence([{ ...promoted, rerank_score: 0.01 }, { ...low, rerank_score: 0.97 }]).level).toBe('weak');
+  });
+  test('pipeline order: inserting the hit, then stamping evidence on every row, still grades the next row', () => {
+    const top = { ...ref, slug: 'notes/other', page_id: 8, exact_lookup: undefined, rerank_score: 0.97 } as unknown as SearchResult;
+    const low = { ...top, slug: 'notes/low', page_id: 9, rerank_score: 0.05 } as unknown as SearchResult;
+    const organic = [{ ...top }, { ...low }];
+    stampEvidence(organic);
+    const injected = applyExactLookupHits([{ ...top }, { ...low }], [ref]);
+    stampEvidence(injected);
+    expect(injected[0].exact_lookup).toBe('reference');
+    expect(injected[0].evidence).toBeDefined();
+    expect(gradeRetrievalConfidence(injected)).toEqual(gradeRetrievalConfidence(organic));
+    const promoted = applyExactLookupHits([{ ...top, slug: ref.slug, page_id: 7 }, { ...low }], [ref]);
+    stampEvidence(promoted);
+    expect(gradeRetrievalConfidence(promoted).level).toBe('strong');
   });
   test('decide: a reference hit stays protected but is not answer identity', () => {
     expect(isProtectedResult(ref)).toBe(true);
     expect(isAnswerIdentity(ref)).toBe(false);
     expect(isAnswerIdentity({ ...ref, exact_lookup: 'slug' })).toBe(true);
   });
+});
+
+describe('reference hit through hybridSearch', () => {
+  test('an inserted issue page leads the results but the grade reads the organic rows', async () => {
+    // The issue page shares no words with the question, so only the reference probe can bring it in.
+    await importFromContent(engine, 'gh/acme-example/widget-repo/42', '---\ntype: concept\ntitle: Zebra\n---\nZebra only.\n', { sourceId: 'default', noEmbed: true });
+    await importFromContent(engine, 'notes/talk', '---\ntype: note\ntitle: Widget talk\n---\nwidget-repo issue 42 days extended period: the owner agreed to three days.\n', { sourceId: 'default', noEmbed: true });
+    const q = 'widget-repo issue #42 days extended period';
+    const res = await hybridSearch(engine, q, { sourceId: 'default', reranker: { enabled: false, topNIn: 0, topNOut: null } as any });
+    expect(res[0].slug).toBe('gh/acme-example/widget-repo/42');
+    expect(res[0].exact_lookup).toBe('reference');
+    const organic = res.filter((r) => r.exact_lookup === undefined);
+    expect(organic.length).toBeGreaterThan(0);
+    expect(gradeRetrievalConfidence(res, { query: q })).toEqual(gradeRetrievalConfidence(organic, { query: q }));
+  }, 120000);
 });

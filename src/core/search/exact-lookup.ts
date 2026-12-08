@@ -394,7 +394,7 @@ export function applyExactLookupHits(results: SearchResult[], hits: readonly Sea
       out.unshift(promoted);
       continue;
     }
-    out.unshift({ ...hit, score: injectScore, base_score: injectScore });
+    out.unshift({ ...hit, score: injectScore, base_score: injectScore, ...(hit.exact_lookup === 'reference' ? { exact_lookup_inserted: true as const } : {}) });
   }
   return out;
 }
