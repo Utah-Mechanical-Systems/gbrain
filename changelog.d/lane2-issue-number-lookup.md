@@ -5,4 +5,5 @@
 ### Changed
 - The exact-lookup tier reads GitHub references from any query, however long: `owner/repo#N`, `repo#N`, `repo issue #N` (also `issues`, `PR`, `pull request`, with or without `#`) and `github.com/owner/repo/issues/N` or `/pull/N` links. When the synced page `gh/<owner>/<repo>/<n>` exists and the caller can read it, it goes to the top (`exact_lookup: reference`). Before, a question such as "on widget-repo issue #42, how many days did they agree to?" was too long for the tier, and ranking could bury the page it named.
 - A repo name held by two owners with no owner in the query is ambiguous and injects nothing. Reference hits never grade a search strong, so the reranker still orders the other results: a question about an issue may want a page that discusses it.
-- Prose that names no reference still skips the tier. A word that only looks like a reference ("fix issue 3", "Section#3") costs one indexed slug read that finds nothing.
+- Prose that names no reference still skips the tier, and so do look-alikes with no repo name ("fix issue 3", "Section#3"). A phrase that reads as a repo and a number but is not one ("issue 42 in progress") costs one indexed slug read that finds nothing.
+- When a reference hit is injected at rank 1, the confidence grade skips it and grades the next result, so a strongly reranked answer below it still grades strong.

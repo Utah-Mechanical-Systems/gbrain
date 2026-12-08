@@ -177,6 +177,14 @@ describe('reference hits never grade a search strong', () => {
     expect(gradeRetrievalConfidence([ref]).reason).not.toBe('exact_lookup');
     expect(gradeRetrievalConfidence([{ ...ref, exact_lookup: 'slug' }]).reason).toBe('exact_lookup');
   });
+  test('post-rerank: an injected reference hit is skipped and the next row is graded', () => {
+    const strong = { ...ref, slug: 'notes/other', page_id: 8, exact_lookup: undefined, rerank_score: 0.97 } as unknown as SearchResult;
+    const weak = { ...strong, rerank_score: 0.01 } as unknown as SearchResult;
+    expect(gradeRetrievalConfidence([ref, strong])).toEqual(gradeRetrievalConfidence([strong]));
+    expect(gradeRetrievalConfidence([ref, strong]).level).toBe('strong');
+    expect(gradeRetrievalConfidence([ref, weak]).level).toBe('weak');
+    expect(gradeRetrievalConfidence([ref]).level).toBe('weak');
+  });
   test('decide: a reference hit stays protected but is not answer identity', () => {
     expect(isProtectedResult(ref)).toBe(true);
     expect(isAnswerIdentity(ref)).toBe(false);

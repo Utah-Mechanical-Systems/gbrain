@@ -174,6 +174,10 @@ export function gradeRetrievalConfidence(
   opts: { minTopScore?: number; ignoreDecideEvidence?: boolean; query?: string } = {},
 ): ConfidenceGrade {
   if (results.length === 0) return { level: 'weak', reason: 'zero_results' };
+  // A GitHub reference hit injected at the top has no rerank score and is not proof the answer is on it:
+  // grade the first row after it (a list of only reference hits grades weak below).
+  const graded = results.findIndex((r) => r.exact_lookup !== 'reference');
+  if (graded > 0) return gradeRetrievalConfidence(results.slice(graded), opts);
   const top = results[0];
   const floor = typeof opts.minTopScore === 'number' ? opts.minTopScore : DEFAULT_CRAG_MIN_TOP;
   // Calibrated cross-encoder score of rank 1 when the reranker ran (System One rubric levels are not calibrated).
