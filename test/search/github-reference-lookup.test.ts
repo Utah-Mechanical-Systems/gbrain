@@ -10,7 +10,7 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
 import { PGLiteEngine } from '../../src/core/pglite-engine.ts';
 import { resetPgliteState } from '../helpers/reset-pglite.ts';
-import { structuralExactLookup } from '../../src/core/search/exact-lookup.ts';
+import { applyExactLookupHits, structuralExactLookup } from '../../src/core/search/exact-lookup.ts';
 import { parseGithubReferences } from '../../src/core/search/github-reference.ts';
 import { _resetSupersedeProbeForTests } from '../../src/core/search/hybrid.ts';
 import { gradePreRerank, gradeRetrievalConfidence } from '../../src/core/search/crag.ts';
@@ -184,6 +184,17 @@ describe('reference hits never grade a search strong', () => {
     expect(gradeRetrievalConfidence([ref, strong]).level).toBe('strong');
     expect(gradeRetrievalConfidence([ref, weak]).level).toBe('weak');
     expect(gradeRetrievalConfidence([ref]).level).toBe('weak');
+  });
+  test('post-rerank: a reference hit promoted from the reranked pool is graded on its own rerank score', () => {
+    const organicTop = { ...ref, exact_lookup: undefined, rerank_score: 0.97 } as unknown as SearchResult;
+    const low = { ...ref, slug: 'notes/other', page_id: 8, exact_lookup: undefined, rerank_score: 0.05 } as unknown as SearchResult;
+    const [promoted] = applyExactLookupHits([{ ...organicTop }, low], [ref]);
+    expect(promoted.exact_lookup).toBe('reference');
+    expect(promoted.rerank_score).toBe(0.97);
+    expect(gradeRetrievalConfidence([promoted, low])).toEqual(gradeRetrievalConfidence([organicTop, low]));
+    expect(gradeRetrievalConfidence([promoted, low]).level).toBe('strong');
+    expect(gradeRetrievalConfidence([promoted]).level).toBe('strong');
+    expect(gradeRetrievalConfidence([{ ...promoted, rerank_score: 0.01 }, { ...low, rerank_score: 0.97 }]).level).toBe('weak');
   });
   test('decide: a reference hit stays protected but is not answer identity', () => {
     expect(isProtectedResult(ref)).toBe(true);

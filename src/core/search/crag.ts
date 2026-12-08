@@ -174,11 +174,12 @@ export function gradeRetrievalConfidence(
   opts: { minTopScore?: number; ignoreDecideEvidence?: boolean; query?: string } = {},
 ): ConfidenceGrade {
   if (results.length === 0) return { level: 'weak', reason: 'zero_results' };
-  // A GitHub reference hit injected at the top has no rerank score and is not proof the answer is on it:
-  // grade the first row after it (a list of only reference hits grades weak below).
-  const graded = results.findIndex((r) => r.exact_lookup !== 'reference');
+  // A GitHub reference hit names the page a question is about, not proof the answer is on it, so it never
+  // grades strong by itself. One injected from outside the pool (no rerank score, no evidence) is skipped and
+  // the next row graded; one promoted from the pool is graded on its own organic signals, label removed.
+  const graded = results.findIndex((r) => r.exact_lookup !== 'reference' || typeof r.rerank_score === 'number' || r.evidence !== undefined);
   if (graded > 0) return gradeRetrievalConfidence(results.slice(graded), opts);
-  const top = results[0];
+  const top = results[0].exact_lookup === 'reference' ? { ...results[0], exact_lookup: undefined } : results[0];
   const floor = typeof opts.minTopScore === 'number' ? opts.minTopScore : DEFAULT_CRAG_MIN_TOP;
   // Calibrated cross-encoder score of rank 1 when the reranker ran (System One rubric levels are not calibrated).
   // Every grade carries it, including the identity tiers that decide before it: a verbatim quote grades
@@ -187,8 +188,7 @@ export function gradeRetrievalConfidence(
   const rerankScore = reranked ? { top_rerank_score: top.rerank_score! } : {};
 
   // Identity-tier signals win outright — retrieval FOUND the named thing.
-  // A GitHub reference hit ('reference') names a page the question is about, not proof the answer is on it.
-  if (top.exact_lookup !== undefined && top.exact_lookup !== 'reference') {
+  if (top.exact_lookup !== undefined) {
     return { level: 'strong', reason: 'exact_lookup', top_evidence: top.evidence, ...rerankScore };
   }
   if (top.alias_hit === true || top.evidence === 'alias_hit') {
