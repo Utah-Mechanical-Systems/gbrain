@@ -174,7 +174,12 @@ export function gradeRetrievalConfidence(
   opts: { minTopScore?: number; ignoreDecideEvidence?: boolean; query?: string } = {},
 ): ConfidenceGrade {
   if (results.length === 0) return { level: 'weak', reason: 'zero_results' };
-  const top = results[0];
+  // A GitHub reference hit names the page a question is about, not proof the answer is on it, so it never
+  // grades strong by itself. One inserted from outside the pool is skipped and the next row graded; one promoted
+  // from the pool is graded on its own organic signals (rerank score, evidence), label removed.
+  const graded = results.findIndex((r) => r.exact_lookup_inserted !== true);
+  if (graded > 0) return gradeRetrievalConfidence(results.slice(graded), opts);
+  const top = results[0].exact_lookup === 'reference' ? { ...results[0], exact_lookup: undefined } : results[0];
   const floor = typeof opts.minTopScore === 'number' ? opts.minTopScore : DEFAULT_CRAG_MIN_TOP;
   // Calibrated cross-encoder score of rank 1 when the reranker ran (System One rubric levels are not calibrated).
   // Every grade carries it, including the identity tiers that decide before it: a verbatim quote grades
@@ -382,9 +387,11 @@ const pageKey = (r: { slug: string; source_id?: string }): string => `${r.source
  */
 export function gradePreRerank(input: PreRerankGradeInput): PreRerankGrade {
   const { candidates } = input;
-  if (input.exactLookupHits.length > 1) return { strong: false, reason: 'identity_ambiguous' };
-  if (input.exactLookupHits.length === 1) {
-    const h = input.exactLookupHits[0];
+  // GitHub reference hits never grade strong (as in gradeRetrievalConfidence): the reranker still orders the rest.
+  const exactHits = input.exactLookupHits.filter((h) => h.exact_lookup !== 'reference');
+  if (exactHits.length > 1) return { strong: false, reason: 'identity_ambiguous' };
+  if (exactHits.length === 1) {
+    const h = exactHits[0];
     return { strong: true, reason: 'exact_lookup', top: { slug: h.slug, source_id: h.source_id ?? 'default', ...(typeof h.page_id === 'number' && h.page_id > 0 ? { page_id: h.page_id } : {}) } };
   }
   if (input.aliasCanonicals.length > 1 || (input.aliasCanonicals.length === 0 && input.aliasTokenHop)) {

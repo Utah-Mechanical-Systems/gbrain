@@ -26,3 +26,12 @@ export function protectionReason(r: Pick<SearchResult, 'alias_hit' | 'exact_look
 export function isProtectedResult(r: Pick<SearchResult, 'alias_hit' | 'exact_lookup' | 'evidence' | 'relational_pinned'>): boolean {
   return protectionReason(r) !== null;
 }
+
+/**
+ * Identity evidence for the answerable slots (`identityHit`): protected, except a GitHub reference hit
+ * (`exact_lookup: 'reference'`), which is still never pruned or demoted but only names the page a question is
+ * about, not proof the answer is on it (the CRAG grades skip it the same way).
+ */
+export function isAnswerIdentity(r: Pick<SearchResult, 'alias_hit' | 'exact_lookup' | 'evidence' | 'relational_pinned'>): boolean {
+  return protectionReason(r.exact_lookup === 'reference' ? { ...r, exact_lookup: undefined } : r) !== null;
+}
