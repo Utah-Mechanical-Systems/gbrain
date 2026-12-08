@@ -1,0 +1,154 @@
+/**
+ * GitHub reference probe in the structural exact-lookup tier.
+ *
+ * A question that names an issue or pull request by number ("widget-repo issue #42",
+ * "acme-example/widget-repo#42") resolves the synced GitHub page (slug
+ * `gh/<owner>/<repo>/<n>`) even when the question is too long to be
+ * lookup-shaped, so ranking can never bury the page the question names.
+ * Hermetic PGLite; the tier is tested directly, no embedding provider needed.
+ */
+import { describe, test, expect, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { PGLiteEngine } from '../../src/core/pglite-engine.ts';
+import { resetPgliteState } from '../helpers/reset-pglite.ts';
+import { structuralExactLookup } from '../../src/core/search/exact-lookup.ts';
+import { parseGithubReferences } from '../../src/core/search/github-reference.ts';
+import { _resetSupersedeProbeForTests } from '../../src/core/search/hybrid.ts';
+import { gradePreRerank, gradeRetrievalConfidence } from '../../src/core/search/crag.ts';
+import type { SearchResult } from '../../src/core/types.ts';
+
+let engine: PGLiteEngine;
+
+beforeAll(async () => {
+  engine = new PGLiteEngine();
+  await engine.connect({});
+  await engine.initSchema();
+});
+afterAll(async () => { await engine.disconnect(); });
+beforeEach(async () => {
+  await resetPgliteState(engine);
+  _resetSupersedeProbeForTests();
+});
+
+const LONG_QUESTION = "On widget-repo issue #42, how many days did the owner answer for the 'extended period' (his first answer)?";
+
+async function issuePage(slug: string, extra: Record<string, unknown> = {}, sourceId?: string) {
+  await engine.putPage(slug, { type: 'concept', title: 'Every new widget: folder and two watchers', compiled_truth: 'Answer: 3 days.', ...extra },
+    sourceId ? { sourceId } : undefined);
+}
+
+describe('parseGithubReferences', () => {
+  test('reads repo issue/PR numbers in the common written forms', () => {
+    expect(parseGithubReferences('On widget-repo issue #42, how many days')).toEqual([{ repo: 'widget-repo', number: 42 }]);
+    expect(parseGithubReferences('see widget-repo PR 7 and widget-repo pull request #8')).toEqual([
+      { repo: 'widget-repo', number: 7 }, { repo: 'widget-repo', number: 8 },
+    ]);
+    expect(parseGithubReferences('Acme-Example/Widget-Repo#42 status')).toEqual([{ owner: 'acme-example', repo: 'widget-repo', number: 42 }]);
+    expect(parseGithubReferences('widget-repo#42')).toEqual([{ repo: 'widget-repo', number: 42 }]);
+    expect(parseGithubReferences('see https://github.com/Acme-Example/widget-repo/issues/42.')).toEqual([{ owner: 'acme-example', repo: 'widget-repo', number: 42 }]);
+    expect(parseGithubReferences('github.com/acme-example/widget-repo/pull/7')).toEqual([{ owner: 'acme-example', repo: 'widget-repo', number: 7 }]);
+    expect(parseGithubReferences('ops issue #5 and widget-repo#6')).toEqual([{ repo: 'ops', number: 5 }, { repo: 'widget-repo', number: 6 }]);
+  });
+
+  test('prose without a repo-and-number reference yields nothing', () => {
+    expect(parseGithubReferences('what were the three big objections raised in the partner meeting last week')).toEqual([]);
+    expect(parseGithubReferences('item #5 on the list')).toEqual([]);
+    expect(parseGithubReferences('the issue is that 42 people came')).toEqual([]);
+    expect(parseGithubReferences('call 801-555-0100 about issue 3')).toEqual([]);
+    expect(parseGithubReferences('fix issue 3 in the login flow')).toEqual([]);
+    expect(parseGithubReferences('see Section#3 of the guide')).toEqual([]);
+    // A sentence's period is never part of the repo name.
+    expect(parseGithubReferences('Check the status. Issue 9 is open')).toEqual([]);
+    expect(parseGithubReferences('widget-repo. Issue 9')).toEqual([]);
+  });
+
+  test('at most three distinct references, each once', () => {
+    const q = 'aa#1 bb#2 cc#3 dd#4 aa#1';
+    expect(parseGithubReferences(q).length).toBe(3);
+  });
+});
+
+describe('structuralExactLookup GitHub reference probe', () => {
+  test('a long question naming repo issue #N resolves the synced issue page', async () => {
+    await issuePage('gh/acme-example/widget-repo/42');
+    await issuePage('gh/acme-example/widget-repo/420'); // a longer number must not match
+    const hits = await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default' });
+    expect(hits.map((h) => h.slug)).toEqual(['gh/acme-example/widget-repo/42']);
+    expect(hits[0].exact_lookup).toBe('reference');
+    expect(hits[0].alias_hit).toBeUndefined();
+    expect(hits[0].page_id).toBeGreaterThan(0);
+  });
+
+  test('owner/repo#N matches only that owner', async () => {
+    await issuePage('gh/acme-example/widget-repo/42');
+    await issuePage('gh/other-org/widget-repo/42');
+    const hits = await structuralExactLookup(engine, 'what did acme-example/widget-repo#42 decide about the folders', { sourceId: 'default' });
+    expect(hits.map((h) => h.slug)).toEqual(['gh/acme-example/widget-repo/42']);
+  });
+
+  test('a repo-only reference held by two owners is ambiguous: no hit', async () => {
+    await issuePage('gh/acme-example/widget-repo/42');
+    await issuePage('gh/other-org/widget-repo/42');
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default' })).toEqual([]);
+    // Naming the owner settles it.
+    const named = await structuralExactLookup(engine, LONG_QUESTION.replace('widget-repo issue #42', 'other-org/widget-repo#42'), { sourceId: 'default' });
+    expect(named.map((h) => h.slug)).toEqual(['gh/other-org/widget-repo/42']);
+  });
+
+  test('a deeper slug that LIKE would match is not the issue page', async () => {
+    await issuePage('gh/acme-example/extra/widget-repo/42');
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default' })).toEqual([]);
+  });
+
+  test('LIKE metacharacters in the repo name match only themselves', async () => {
+    await issuePage('gh/acme-example/myXrepo/42');
+    expect(await structuralExactLookup(engine, 'what did my_repo issue #42 decide about the widget folders this week', { sourceId: 'default' })).toEqual([]);
+  });
+
+  test('two references in one question resolve both pages', async () => {
+    await issuePage('gh/acme-example/widget-repo/42');
+    await issuePage('gh/acme-example/ops/5');
+    const hits = await structuralExactLookup(engine, 'how does widget-repo issue #42 relate to ops issue #5 and what did they decide', { sourceId: 'default' });
+    expect(hits.map((h) => h.slug).sort()).toEqual(['gh/acme-example/ops/5', 'gh/acme-example/widget-repo/42']);
+  });
+
+  test('no synced page: no hit, and the long question stays a no-op', async () => {
+    await engine.putPage('notes/widget-repo-42', { type: 'note', title: 'widget-repo issue 42 notes', compiled_truth: 'x' });
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default' })).toEqual([]);
+  });
+
+  test('source isolation and privacy hold for the reference probe', async () => {
+    await engine.executeRaw(`INSERT INTO sources (id, name) VALUES ('team-b', 'team-b') ON CONFLICT (id) DO NOTHING`);
+    await issuePage('gh/acme-example/widget-repo/42', {}, 'team-b');
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default' })).toEqual([]);
+    expect((await structuralExactLookup(engine, LONG_QUESTION, { sourceIds: ['team-b'] }))[0].source_id).toBe('team-b');
+    await issuePage('gh/acme-example/widget-repo/43', { frontmatter: { visibility: 'private' } });
+    expect(await structuralExactLookup(engine, LONG_QUESTION.replace('#42', '#43'), { sourceId: 'default', excludePrivate: true })).toEqual([]);
+  });
+
+  test('caller filters still apply: excluded slugs, prefixes and types', async () => {
+    await issuePage('gh/acme-example/widget-repo/42');
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default', excludeSlugPrefixes: ['gh/'] })).toEqual([]);
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default', excludeSlugs: ['gh/acme-example/widget-repo/42'] })).toEqual([]);
+    expect(await structuralExactLookup(engine, LONG_QUESTION, { sourceId: 'default', types: ['person'] })).toEqual([]);
+  });
+
+  test('a long question with no reference never runs the other probes', async () => {
+    await engine.putPage('notes/alpha', { type: 'note', title: 'what were the three big objections raised in the partner meeting last week', compiled_truth: 'x' });
+    const titleCandidates = [{ slug: 'notes/alpha', title: 'what were the three big objections raised in the partner meeting last week', source_id: 'default', type: 'note', chunk_text: '', chunk_index: 0, chunk_id: 1, score: 1 }];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await structuralExactLookup(engine, titleCandidates[0].title, { sourceId: 'default', titleCandidates: titleCandidates as any })).toEqual([]);
+  });
+});
+
+describe('reference hits never grade a search strong', () => {
+  const ref = { slug: 'gh/acme-example/widget-repo/42', source_id: 'default', page_id: 7, exact_lookup: 'reference', score: 1, chunk_text: '', chunk_index: 0, chunk_id: 0, type: 'concept', title: 't' } as unknown as SearchResult;
+  test('pre-rerank: a lone reference hit does not skip the reranker; a slug hit still does', () => {
+    const base = { candidates: [], query: LONG_QUESTION, aliasCanonicals: [], aliasTokenHop: false, multimodal: false, cosineFloor: 0.9, minGap: 0.05 };
+    expect(gradePreRerank({ ...base, exactLookupHits: [ref] }).strong).toBe(false);
+    expect(gradePreRerank({ ...base, exactLookupHits: [{ ...ref, exact_lookup: 'slug' }] }).strong).toBe(true);
+  });
+  test('post-rerank: a reference hit at rank 1 is not an exact_lookup grade', () => {
+    expect(gradeRetrievalConfidence([ref]).reason).not.toBe('exact_lookup');
+    expect(gradeRetrievalConfidence([{ ...ref, exact_lookup: 'slug' }]).reason).toBe('exact_lookup');
+  });
+});

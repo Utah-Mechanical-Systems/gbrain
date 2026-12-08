@@ -1155,7 +1155,7 @@ export interface SearchResult {
    * `--explain` telemetry; evidence still reads via alias_hit /
    * title_match_boost so the frozen EVIDENCE_ENUM is untouched.
    */
-  exact_lookup?: 'slug' | 'title' | 'identifier';
+  exact_lookup?: 'slug' | 'title' | 'identifier' | 'reference';
   /**
    * Set when `search.entity_anchoring` moved or added this row for an
    * entity-scoped current-state query (search/entity-anchor.ts): the named

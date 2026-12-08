@@ -183,7 +183,8 @@ export function gradeRetrievalConfidence(
   const rerankScore = reranked ? { top_rerank_score: top.rerank_score! } : {};
 
   // Identity-tier signals win outright — retrieval FOUND the named thing.
-  if (top.exact_lookup !== undefined) {
+  // A GitHub reference hit ('reference') names a page the question is about, not proof the answer is on it.
+  if (top.exact_lookup !== undefined && top.exact_lookup !== 'reference') {
     return { level: 'strong', reason: 'exact_lookup', top_evidence: top.evidence, ...rerankScore };
   }
   if (top.alias_hit === true || top.evidence === 'alias_hit') {
@@ -382,9 +383,11 @@ const pageKey = (r: { slug: string; source_id?: string }): string => `${r.source
  */
 export function gradePreRerank(input: PreRerankGradeInput): PreRerankGrade {
   const { candidates } = input;
-  if (input.exactLookupHits.length > 1) return { strong: false, reason: 'identity_ambiguous' };
-  if (input.exactLookupHits.length === 1) {
-    const h = input.exactLookupHits[0];
+  // GitHub reference hits never grade strong (as in gradeRetrievalConfidence): the reranker still orders the rest.
+  const exactHits = input.exactLookupHits.filter((h) => h.exact_lookup !== 'reference');
+  if (exactHits.length > 1) return { strong: false, reason: 'identity_ambiguous' };
+  if (exactHits.length === 1) {
+    const h = exactHits[0];
     return { strong: true, reason: 'exact_lookup', top: { slug: h.slug, source_id: h.source_id ?? 'default', ...(typeof h.page_id === 'number' && h.page_id > 0 ? { page_id: h.page_id } : {}) } };
   }
   if (input.aliasCanonicals.length > 1 || (input.aliasCanonicals.length === 0 && input.aliasTokenHop)) {
