@@ -11,6 +11,10 @@
  *   title probe  — an exact (normalized) full-title equality match, read off
  *                  the ALREADY-FETCHED page-grain title arm (zero extra
  *                  queries on the hot path).
+ *   reference    — a query naming a GitHub issue or PR by number ("widget-repo
+ *                  issue #42", "owner/repo#42") resolves the synced page
+ *                  gh/<owner>/<repo>/<n> (github-reference.ts). Runs on any
+ *                  query length; ordinary prose names no reference and pays nothing.
  *   identifier   — #7163: a query that is one phone number, email, URL, long
  *                  digit run, hex id or code reads candidate chunks through
  *                  the full-text index in every common written form and keeps
@@ -26,12 +30,16 @@
  * `opts.degraded`, so the response says currency was not verified.
  *
  * Wiring: applyExactLookupTier runs right after applyAliasHop on all three
- * hybrid return paths, gated on isLookupShapedQuery (pure, cheap). Hits
+ * hybrid return paths, gated on isLookupShapedQuery (pure, cheap) or on a
+ * GitHub reference in the query (github-reference.ts, pure). Hits
  * already in the organic set are promoted to rank-1; absent hits inject at
  * top-of-organic + epsilon (the alias-hop injection shape, page_id
  * included). Injected/promoted rows carry:
- *   - exact_lookup: 'slug' | 'title' | 'identifier'  (autocut preserve predicate + telemetry)
+ *   - exact_lookup: 'slug' | 'title' | 'identifier' | 'reference'  (autocut preserve predicate + telemetry)
  *   - slug hits: alias_hit=true        (evidence → alias_hit → 'exists')
+ *   - reference hits: no alias_hit, and the CRAG grades never read them as
+ *     strong: a question that names an issue may want another page that
+ *     discusses it, so the reranker still orders the rest
  *   - title hits: title_match_boost    (evidence → exact_title_match → 'exists')
  * so the T4 evidence/create_safety contract reads them as identity matches
  * without widening the frozen EVIDENCE_ENUM.
@@ -52,6 +60,9 @@ import { isLookupShapedQuery } from './query-intent.ts';
 import { applySupersedeDownrank } from './hybrid.ts';
 import { identityTypeAllowed, isExcludedIdentity } from './alias-hop.ts';
 import { identifierKeywordQuery, parseIdentifier, textContainsIdentifier } from './identifier-query.ts';
+import { parseGithubReferences, type GithubReference } from './github-reference.ts';
+import { escapeLikePattern } from './sql-ranking.ts';
+import { rederiveHiddenSql } from '../eligibility/sql.ts';
 
 /** Keyword rows read for an identifier query before the containment check. */
 export const IDENTIFIER_POOL = 30;
@@ -118,7 +129,10 @@ export async function structuralExactLookup(
   opts: ExactLookupOpts = {},
 ): Promise<SearchResult[]> {
   const q = query.trim();
-  if (!q || !isLookupShapedQuery(q)) return [];
+  if (!q) return [];
+  const lookupShaped = isLookupShapedQuery(q);
+  const references = parseGithubReferences(q);
+  if (!lookupShaped && references.length === 0) return [];
 
   const hits: SearchResult[] = [];
   const seen = new Set<string>();
@@ -133,8 +147,11 @@ export async function structuralExactLookup(
     hits.push(r);
   };
 
+  // GitHub reference probe: the synced page of each issue/PR the query names.
+  for (const ref of references) await probeGithubReference(engine, ref, opts, push);
+
   // Slug probe — only for slug-shaped queries (zero cost otherwise).
-  if (isSlugShapedQuery(q)) {
+  if (lookupShaped && isSlugShapedQuery(q)) {
     const scopes: Array<string | undefined> =
       opts.sourceIds && opts.sourceIds.length > 0
         ? [...new Set(opts.sourceIds)].sort()
@@ -190,7 +207,7 @@ export async function structuralExactLookup(
   }
 
   // Title probe — normalized full-title equality over the existing title arm.
-  const qNorm = normalizeAlias(q);
+  const qNorm = lookupShaped ? normalizeAlias(q) : '';
   if (qNorm && opts.titleCandidates && opts.titleCandidates.length > 0) {
     for (const cand of opts.titleCandidates) {
       if (!cand.title) continue;
@@ -206,7 +223,7 @@ export async function structuralExactLookup(
   // #7163 identifier probe — a phone number, email, URL, long digit run, hex id
   // or code: candidate chunks through the full-text index in every common
   // written form, kept only when the chunk text really contains it.
-  const ident = parseIdentifier(q);
+  const ident = lookupShaped ? parseIdentifier(q) : null;
   if (ident) {
     try {
       const rows = await engine.searchKeyword(identifierKeywordQuery(ident), {
@@ -243,6 +260,68 @@ export async function structuralExactLookup(
     }
   }
   return hits.filter((h) => h.superseded !== true).slice(0, MAX_EXACT_LOOKUP_INJECT);
+}
+
+/** Hits one GitHub reference may inject (one owner, a few sources). */
+const MAX_REFERENCE_PAGES = 3;
+/** Rows the reference read takes; a full read may be cut short, so it is treated as ambiguous. */
+const REFERENCE_ROW_CAP = 8;
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Resolve one GitHub reference to its synced page: slug `gh/<owner>/<repo>/<n>`. With the owner named, an equality
+ * read on the (source_id, slug) key; without it, one `slug LIKE 'gh/%/<repo>/<n>'` read the slug trigram index serves,
+ * kept only when every visible match has the same owner (two owners with the same repo name is ambiguous: no hit).
+ * Each row then passes getPage under the caller's privacy and the rederive-hidden check, as the slug probe does.
+ * Fail-open: a read error adds nothing.
+ */
+async function probeGithubReference(
+  engine: BrainEngine,
+  ref: GithubReference,
+  opts: ExactLookupOpts,
+  push: (r: SearchResult) => void,
+): Promise<void> {
+  try {
+    const params: unknown[] = [ref.owner !== undefined
+      ? `gh/${ref.owner}/${ref.repo}/${ref.number}`
+      : `gh/%/${escapeLikePattern(ref.repo)}/${ref.number}`];
+    let scope = '';
+    if (opts.sourceIds && opts.sourceIds.length > 0) { params.push(opts.sourceIds); scope = 'AND p.source_id = ANY($2::text[])'; }
+    else if (opts.sourceId != null) { params.push(opts.sourceId); scope = 'AND p.source_id = $2'; }
+    const rows = await engine.executeRaw<{ slug: string; source_id: string }>(
+      `SELECT p.slug, p.source_id FROM pages p JOIN sources s ON s.id = p.source_id
+        WHERE p.slug ${ref.owner !== undefined ? '=' : 'LIKE'} $1 AND p.deleted_at IS NULL AND NOT s.archived
+          AND ${rederiveHiddenSql('pages', 'p')} ${scope}
+        ORDER BY p.slug, p.source_id LIMIT ${REFERENCE_ROW_CAP}`,
+      params);
+    if (rows.length >= REFERENCE_ROW_CAP) return;
+    // LIKE's % also spans slashes: keep exactly gh/<one segment>/<repo>/<n>.
+    const exact = new RegExp(`^gh/[^/]+/${escapeRegex(ref.repo)}/${ref.number}$`);
+    const hits: SearchResult[] = [];
+    for (const row of rows.filter((r) => exact.test(r.slug))) {
+      const page = await engine.getPage(row.slug, { sourceId: row.source_id, excludePrivate: opts.excludePrivate });
+      if (!page || await isPageHiddenByRederive(engine, page)) continue;
+      const source = page.source_id ?? row.source_id;
+      hits.push({
+        page_id: page.id,
+        slug: page.slug,
+        title: page.title,
+        type: page.type,
+        source_id: source,
+        chunk_text: (await projectedLead(engine, { slug: page.slug, source_id: source, compiled_truth: await pageLeadSource(engine, page) })).slice(0, 200),
+        chunk_index: 0,
+        chunk_id: 0,
+        score: 0, // caller assigns the injection score
+        exact_lookup: 'reference',
+      } as SearchResult);
+    }
+    if (new Set(hits.map((h) => h.slug)).size !== 1 || hits.length > MAX_REFERENCE_PAGES) return;
+    for (const h of hits) push(h);
+  } catch (err) {
+    rethrowCapabilityRefusal(err);
+    // fail-open: reference probe error -> no tier hit
+  }
 }
 
 /**
@@ -315,7 +394,7 @@ export function applyExactLookupHits(results: SearchResult[], hits: readonly Sea
       out.unshift(promoted);
       continue;
     }
-    out.unshift({ ...hit, score: injectScore, base_score: injectScore });
+    out.unshift({ ...hit, score: injectScore, base_score: injectScore, ...(hit.exact_lookup === 'reference' ? { exact_lookup_inserted: true as const } : {}) });
   }
   return out;
 }
