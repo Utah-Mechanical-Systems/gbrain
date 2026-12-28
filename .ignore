@@ -1,0 +1,2 @@
+# Our copy of the old memory tool, no longer used: a normal search skips its notes (projects#385). rg --no-ignore still finds them.
+*.md
